@@ -1,0 +1,7 @@
+# artefatos de build e ROMs (nunca versionar conteudo da Nintendo)
+*.o
+*.elf
+*.gba
+*.sav
+*.map
+source/build/ps2/
