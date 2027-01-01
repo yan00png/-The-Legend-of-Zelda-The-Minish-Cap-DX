@@ -1,0 +1,212 @@
+diff --git a/libs/agbplay_core/MP2KTrack.hpp b/libs/agbplay_core/MP2KTrack.hpp
+index c99c67b..0102c41 100644
+--- a/libs/agbplay_core/MP2KTrack.hpp
++++ b/libs/agbplay_core/MP2KTrack.hpp
+@@ -37,6 +37,13 @@ struct MP2KTrack {
+     VoiceFlags activeVoiceTypes;
+     std::vector<sample> audioBuffer;
+     std::unique_ptr<ReverbEffect> reverb;
++#ifdef AGBPLAY_SKIP_IDLE_TRACKS
++    /* Idle-track skipping (PS2 port): a track with no channel and a spent reverb tail has an all-zero audioBuffer,
++     * so SoundMixer::Process leaves it alone instead of clearing/reverbing/scaling/summing 200 zeros per chunk. */
++    bool mixTouched = false; /* a channel mixes into this track during the current chunk */
++    uint32_t mixQuiet = 0;   /* consecutive untouched chunks whose reverb output was (near) silent */
++    bool mixIdle = true;     /* audioBuffer is exactly zero and the reverb ring has decayed away */
++#endif
+     LoudnessCalculator loudnessCalculator;
+ 
+     size_t pos;
+diff --git a/libs/agbplay_core/ReverbEffect.cpp b/libs/agbplay_core/ReverbEffect.cpp
+index 5ec1174..32060bd 100644
+--- a/libs/agbplay_core/ReverbEffect.cpp
++++ b/libs/agbplay_core/ReverbEffect.cpp
+@@ -11,9 +11,16 @@
+  * public ReverbEffect
+  */
+ 
++#ifdef AGBPLAY_SKIP_IDLE_TRACKS
++ReverbEffect::ReverbEffect(uint8_t intensity, size_t streamRate, uint8_t numAgbBuffers) :
++    reverbBuffer() /* allocated on first use by EnsureBuffer() */
++{
++    ringSize = (streamRate / AGB_APPROX_FPS) * numAgbBuffers;
++#else
+ ReverbEffect::ReverbEffect(uint8_t intensity, size_t streamRate, uint8_t numAgbBuffers) :
+     reverbBuffer((streamRate / AGB_APPROX_FPS) * numAgbBuffers, sample{0.0f, 0.0f})
+ {
++#endif
+     SetLevel(intensity);
+     const size_t bufferLen = streamRate / AGB_APPROX_FPS;
+     bufferPos = 0;
+@@ -24,6 +31,19 @@ ReverbEffect::~ReverbEffect()
+ {
+ }
+ 
++#ifdef AGBPLAY_SKIP_IDLE_TRACKS
++void ReverbEffect::ReleaseBuffer()
++{
++    std::vector<sample>().swap(reverbBuffer);
++}
++
++void ReverbEffect::EnsureBuffer()
++{
++    if (reverbBuffer.empty() && ringSize > 0)
++        reverbBuffer.assign(ringSize, sample{0.0f, 0.0f});
++}
++#endif
++
+ void ReverbEffect::Process(std::span<sample> buffer)
+ {
+     while (buffer.size() > 0) {
+diff --git a/libs/agbplay_core/ReverbEffect.hpp b/libs/agbplay_core/ReverbEffect.hpp
+index a3646db..9e3633b 100644
+--- a/libs/agbplay_core/ReverbEffect.hpp
++++ b/libs/agbplay_core/ReverbEffect.hpp
+@@ -18,6 +18,12 @@ public:
+     void Process(std::span<sample> buffer);
+     void SetLevel(uint8_t level);
+     virtual void Reset();
++#ifdef AGBPLAY_SKIP_IDLE_TRACKS
++    /* PS2 port: a parked (idle) track's ring is all zeros, so it need not occupy ~38 KB of the EE's 32 MB.
++     * ReleaseBuffer() frees it, EnsureBuffer() brings it back (zero-filled) before the next Process(). */
++    void ReleaseBuffer();
++    void EnsureBuffer();
++#endif
+ 
+     static std::unique_ptr<ReverbEffect>
+         MakeReverb(ReverbType reverbType, uint8_t intensity, size_t sampleRate, uint8_t numDmaBuffers);
+@@ -29,6 +35,9 @@ protected:
+     std::vector<sample> reverbBuffer;
+     size_t bufferPos;
+     size_t bufferPos2;
++#ifdef AGBPLAY_SKIP_IDLE_TRACKS
++    size_t ringSize = 0; /* full ring length in samples, valid even while the buffer is released */
++#endif
+ };
+ 
+ class ReverbGS1 : public ReverbEffect
+diff --git a/libs/agbplay_core/SoundMixer.cpp b/libs/agbplay_core/SoundMixer.cpp
+index 47642d7..65f1abd 100644
+--- a/libs/agbplay_core/SoundMixer.cpp
++++ b/libs/agbplay_core/SoundMixer.cpp
+@@ -50,15 +50,46 @@ void SoundMixer::UpdateFixedModeRate()
+     }
+ }
+ 
++#ifdef AGBPLAY_SKIP_IDLE_TRACKS
++#include <cmath>
++/* 2 * (numDmaBuffers = 6) ring passes + margin, in mixer chunks */
++#define AGBPLAY_IDLE_QUIET_CHUNKS 16
++#endif
++
+ void SoundMixer::Process()
+ {
+     /* 1. clear the mixing buffer before processing channels */
++#ifndef AGBPLAY_EXTERNAL_MIXDOWN
++    /* The console backend does its own mixdown with game volume/pan.
++     * As in the 3DS path, do not build a second master buffer it never reads. */
+     ctx.masterAudioBuffer.resize(samplesPerBuffer);
+     std::fill(ctx.masterAudioBuffer.begin(), ctx.masterAudioBuffer.end(), sample{0.0f, 0.0f});
++#endif
+ 
++#ifdef AGBPLAY_SKIP_IDLE_TRACKS
++    /* tracks any channel will mix into during this chunk (all five channel kinds) */
++    for (MP2KPlayer &player : ctx.players)
++        for (MP2KTrack &trk : player.tracks)
++            trk.mixTouched = false;
++    auto touchFunc = [](auto &channels) {
++        for (auto &chn : channels)
++            chn.trackOrg->mixTouched = true;
++    };
++    touchFunc(ctx.sndChannels);
++    touchFunc(ctx.sq1Channels);
++    touchFunc(ctx.sq2Channels);
++    touchFunc(ctx.waveChannels);
++    touchFunc(ctx.noiseChannels);
++#endif
+     for (MP2KPlayer &player : ctx.players) {
+         for (MP2KTrack &trk : player.tracks) {
+             trk.audioBuffer.resize(samplesPerBuffer);
++#ifdef AGBPLAY_SKIP_IDLE_TRACKS
++            if (trk.mixTouched)
++                trk.mixIdle = false;
++            else if (trk.mixIdle)
++                continue; /* idle and untouched: the buffer is already exactly zero */
++#endif
+             std::fill(trk.audioBuffer.begin(), trk.audioBuffer.end(), sample{0.0f, 0.0f});
+         }
+     }
+@@ -81,7 +112,31 @@ void SoundMixer::Process()
+     // TODO add player for-loop for multiple players
+     for (MP2KPlayer &player : ctx.players) {
+         for (MP2KTrack &trk : player.tracks) {
++#ifdef AGBPLAY_SKIP_IDLE_TRACKS
++            if (trk.mixIdle)
++                continue;
++            trk.reverb->EnsureBuffer();
++#endif
+             trk.reverb->Process(trk.audioBuffer);
++#ifdef AGBPLAY_SKIP_IDLE_TRACKS
++            if (trk.mixTouched) {
++                trk.mixQuiet = 0;
++            } else {
++                /* untouched: the output is only the reverb tail. Once it has stayed below -120 dBFS for two full ring
++                 * passes (the comb's taps are one and zero buffers apart) the ring itself is inaudible: park the track. */
++                float peak = 0.0f;
++                for (const sample &sm : trk.audioBuffer)
++                    peak = std::max(peak, std::max(std::fabs(sm.left), std::fabs(sm.right)));
++                if (peak < 1e-6f && ++trk.mixQuiet >= AGBPLAY_IDLE_QUIET_CHUNKS) {
++                    std::fill(trk.audioBuffer.begin(), trk.audioBuffer.end(), sample{0.0f, 0.0f});
++                    trk.mixIdle = true;
++                    trk.mixQuiet = 0;
++                    trk.reverb->ReleaseBuffer();
++                } else if (peak >= 1e-6f) {
++                    trk.mixQuiet = 0;
++                }
++            }
++#endif
+         }
+     }
+ 
+@@ -118,8 +173,15 @@ void SoundMixer::Process()
+         fadeMicroframesLeft--;
+     }
+ 
++#ifdef AGBPLAY_UNITY_GAIN_BYPASS
++    if (masterFrom != 1.0f || masterTo != 1.0f) {
++#endif
+     for (MP2KPlayer &player : ctx.players) {
+         for (MP2KTrack &trk : player.tracks) {
++#ifdef AGBPLAY_SKIP_IDLE_TRACKS
++            if (trk.mixIdle)
++                continue;
++#endif
+             const float masterStep = (masterTo - masterFrom) * margs.samplesPerBufferInv;
+             float masterLevel = masterFrom;
+             for (size_t i = 0; i < samplesPerBuffer; i++) {
+@@ -130,10 +192,18 @@ void SoundMixer::Process()
+             }
+         }
+     }
++#ifdef AGBPLAY_UNITY_GAIN_BYPASS
++    }
++#endif
+ 
+     /* 8. master mixdown */
++#ifndef AGBPLAY_EXTERNAL_MIXDOWN
+     for (MP2KPlayer &player : ctx.players) {
+         for (MP2KTrack &trk : player.tracks) {
++#ifdef AGBPLAY_SKIP_IDLE_TRACKS
++            if (trk.mixIdle)
++                continue;
++#endif
+             if (trk.muted)
+                 continue;
+ 
+@@ -144,6 +214,7 @@ void SoundMixer::Process()
+             }
+         }
+     }
++#endif
+ }
+ 
+ size_t SoundMixer::GetSamplesPerBuffer() const

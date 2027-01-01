@@ -1,0 +1,3 @@
+src/menu/pauseMenu.c:718:1: note: offset of packed bit-field 'unk05' has changed in GCC 4.4
+  718 | } PACKED gUnk_08128DE8_struct_2;
+      | ^

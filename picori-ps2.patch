@@ -1,0 +1,929 @@
+diff --git a/port/port_bios.c b/port/port_bios.c
+index a1cd2a9..a45d1e7 100644
+--- a/port/port_bios.c
++++ b/port/port_bios.c
+@@ -1,4 +1,15 @@
+ #include "gba/io_reg.h"
++#ifdef TMC_PS2
++#include "save.h"
++#include "main.h"
++#include "port_gba_mem.h"
++#include "port_hdma.h"
++#include "port_rom.h"
++#include "port_asset_loader.h"
++#include "port_audio.h"
++#include <math.h>
++#include <setjmp.h>
++#else
+ #include "save.h" /* gSave for Discord-RPC stat reads */
+ #include "main.h"
+ #include "port_a11y_cues.h"
+@@ -29,6 +40,7 @@
+ #include <math.h>
+ #include <setjmp.h>
+ #include "port_repro.h"
++#endif /* TMC_PS2 */
+ 
+ static bool gQuitRequested = false;
+ static bool sFastForward = false;
+@@ -49,6 +61,7 @@ static const void* Port_ResolveCopySrc(const void* src, u32 size) {
+     return port_resolve_addr((uintptr_t)src);
+ }
+ 
++#ifndef TMC_PS2
+ typedef struct {
+     PortInput input;
+     u16 gbaMask;
+@@ -60,6 +73,7 @@ static const PortInputMapEntry sInputMap[] = {
+     { PORT_INPUT_UP, DPAD_UP },         { PORT_INPUT_DOWN, DPAD_DOWN },   { PORT_INPUT_R, R_BUTTON },
+     { PORT_INPUT_L, L_BUTTON },
+ };
++#endif /* !TMC_PS2 */
+ 
+ extern Main gMain;
+ extern void VBlankIntr(void);
+@@ -76,6 +90,7 @@ u64 DivAndModCombined(s32 num, s32 denom) {
+     return ((u64)(u32)remainder << 32) | (u32)quotient;
+ }
+ 
++#ifndef TMC_PS2 /* PC SDL/ImGui frame loop; PS2 provides VBlankIntrWait in port/ps2/ps2_bios.c */
+ static void Port_UpdateInput(void) {
+     Port_ApplyLanguage();
+     u16 keyinput = 0x03FF;
+@@ -1091,6 +1106,7 @@ void VBlankIntrWait(void) {
+ 
+     VBlankIntr();
+ }
++#endif /* !TMC_PS2 */
+ 
+ /* ---- BIOS functions ---- */
+ 
+diff --git a/port/port_gba_mem.c b/port/port_gba_mem.c
+index c0044ca..effe5b3 100644
+--- a/port/port_gba_mem.c
++++ b/port/port_gba_mem.c
+@@ -8,13 +8,13 @@
+ #include <windows.h>
+ #endif
+ 
+-u8 gIoMem[0x400];
++u8 gIoMem[0x400] __attribute__((aligned(64)));
+ u8 gEwram[0x40000];
+ u8 gIwram[0x8000];
+-u16 gBgPltt[256];
+-u16 gObjPltt[256];
+-u16 gOamMem[0x400 / 2];
+-u8 gVram[0x18000];
++u16 gBgPltt[256] __attribute__((aligned(64)));
++u16 gObjPltt[256] __attribute__((aligned(64)));
++u16 gOamMem[0x400 / 2] __attribute__((aligned(64)));
++u8 gVram[0x18000] __attribute__((aligned(64)));
+ 
+ void gba_write8(uint32_t addr, uint8_t v) {
+     if (addr >= 0x02000000u && addr < 0x02040000u) {
+diff --git a/port/port_linked_stubs.c b/port/port_linked_stubs.c
+index c66e494..5b98443 100644
+--- a/port/port_linked_stubs.c
++++ b/port/port_linked_stubs.c
+@@ -162,7 +162,7 @@ u32 gFrameObjLists[50016];
+ // On GBA this is a label in .rodata at gAreaRoomMap_None (~14MB region).
+ // On PC it points into gRomData (set in Port_LoadRom()); source files only
+ // compute gMapData + offset, so a pointer is sufficient and avoids a 14 MB copy.
+-#ifdef TMC_N64
++#if defined(TMC_N64) && !defined(TMC_ROM_IN_RAM)
+ /* #N64: the ~14 MB ROM map-data window can't live in 8 MB RDRAM. Temporary 1 MB
+  * placeholder so the binary links and boots to the title (which doesn't read map
+  * data). Phase 3 backs &gMapData with the embedded cart ROM (PI/DFS), not a RAM copy. */
+diff --git a/port/port_ppu.h b/port/port_ppu.h
+index ceec71d..8eabb88 100644
+--- a/port/port_ppu.h
++++ b/port/port_ppu.h
+@@ -1,7 +1,13 @@
+ #ifndef PORT_PPU_H
+ #define PORT_PPU_H
+ 
++#ifdef TMC_PS2
++#include <stdint.h>
++typedef struct SDL_Window SDL_Window;
++typedef struct SDL_Surface SDL_Surface;
++#else
+ #include <SDL3/SDL.h>
++#endif
+ #include <stdbool.h>
+ 
+ #ifdef __cplusplus
+diff --git a/port/port_rom.c b/port/port_rom.c
+index f36577b..1ee7fdf 100644
+--- a/port/port_rom.c
++++ b/port/port_rom.c
+@@ -199,6 +199,10 @@ static void EnsureExtractDir(void) {
+ 
+ /* Extract a single 4 KB page to rom_data/XXXXXXXX.bin */
+ static void ExtractPage(u32 page) {
++#ifdef TMC_PS2
++    (void)page; /* never write ROM copies to the console storage */
++    return;
++#endif
+     if (page >= ROM_MAX_PAGES || !gRomData)
+         return;
+     if (IsPageExtracted(page))
+@@ -393,6 +397,10 @@ static int LoadExtractedPages(void) {
+ /*  ROM access logging — now also extracts the touched page           */
+ /* ------------------------------------------------------------------ */
+ void Port_LogRomAccess(u32 gba_addr, const char* caller) {
++#ifdef TMC_PS2
++    (void)gba_addr; (void)caller; /* debug logging + page dump are PC-only */
++    return;
++#endif
+     if (gba_addr < 0x08000000u)
+         return;
+     u32 offset = gba_addr - 0x08000000u;
+@@ -879,7 +887,7 @@ static inline u32 RomLE32(const void* p) {
+      * (odd 16-bit halfwords dropped), but 32-bit loads (lw) work. The lw returns
+      * the GBA little-endian bytes in big-endian order on N64, so byte-swap. */
+     u32 v = *(const u32*)p;
+-#ifdef TMC_N64
++#if defined(TMC_N64) && !defined(TMC_NATIVE_LE)
+     v = __builtin_bswap32(v);
+ #endif
+     return v;
+@@ -1095,7 +1103,7 @@ void* Port_ResolveEwramPtr(u32 gba_addr) {
+              * PC  layout:  bgSettings(8)  mapData(0x2000)  collisionData(0x1000) ...
+              * All fields after bgSettings are shifted by +4 on PC.
+              */
+-            u32 pc_off = (gba_off < 4) ? gba_off : gba_off + 4;
++            u32 pc_off = (gba_off < 4) ? gba_off : gba_off + (u32)(sizeof(void*) - 4u); /* 0 on 32-bit targets */
+             return (u8*)&gMapBottom + pc_off;
+         }
+     }
+@@ -1105,7 +1113,7 @@ void* Port_ResolveEwramPtr(u32 gba_addr) {
+         const u32 GBA_SIZE = 0xC010u;
+         if (gba_addr >= GBA_BASE && gba_addr < GBA_BASE + GBA_SIZE) {
+             u32 gba_off = gba_addr - GBA_BASE;
+-            u32 pc_off = (gba_off < 4) ? gba_off : gba_off + 4;
++            u32 pc_off = (gba_off < 4) ? gba_off : gba_off + (u32)(sizeof(void*) - 4u); /* 0 on 32-bit targets */
+             return (u8*)&gMapTop + pc_off;
+         }
+     }
+@@ -1669,7 +1677,7 @@ void Port_LoadRom(const char* path) {
+      * guarantees mapDataBase < gRomSize for every known offset table. */
+     {
+         u32 mapDataSize = gRomSize - R->mapDataBase;
+-#ifdef TMC_N64
++#if defined(TMC_N64) && !defined(TMC_ROM_IN_RAM)
+         if (mapDataSize > 0x100000u)
+             mapDataSize = 0x100000u; /* gMapData is a 1 MB placeholder on N64 */
+         memcpy(gMapData, &gRomData[R->mapDataBase], mapDataSize);
+diff --git a/port/port_rom.h b/port/port_rom.h
+index 40989b9..594d5e5 100644
+--- a/port/port_rom.h
++++ b/port/port_rom.h
+@@ -12,7 +12,7 @@ extern u32 gRomSize;
+ /* gMapData — the ~14 MB map/asset blob (gAreaRoomMap_None on GBA). Immutable
+  * ROM content, so on PC it is a pointer into gRomData set by Port_LoadRom()
+  * rather than a second copy. Readers only do gMapData + offset. */
+-#ifdef TMC_N64
++#if defined(TMC_N64) && !defined(TMC_ROM_IN_RAM)
+ extern u8 gMapData[];
+ #else
+ extern u8* gMapData;
+@@ -39,6 +39,12 @@ extern u8* gMapData;
+  *    all supported targets live above 4 GiB.
+  */
+ static inline int Port_IsValidHostPtr(const void* p) {
++#if defined(TMC_PS2)
++    {
++        uintptr_t pa = (uintptr_t)p;
++        return pa >= PORT_HOSTPTR_LO && pa < PORT_HOSTPTR_HI;
++    }
++#endif
+     uintptr_t a = (uintptr_t)p;
+ #if defined(_WIN32)
+     return a >= 0x10000ULL && a < 0x800000000000ULL;
+@@ -239,6 +245,13 @@ void Port_DecodeFontGBA(const void* gba_data, Font* out);
+  * which falls in the 0x02000000-0x07FFFFFF range.
+  */
+ static inline bool Port_IsFontGBAEncoded(const void* data) {
++#if __SIZEOF_POINTER__ == 4
++    /* 32-bit host: native Font == GBA layout, so there is nothing to decode; ShowTextBox resolves
++     * any GBA-range pointer fields itself. The 64-bit heuristic below would misfire because a native
++     * Font carries a literal GBA VRAM address in gfx_dest (bytes 4..7). */
++    (void)data;
++    return false;
++#endif
+     const u8* raw = (const u8*)data;
+     u32 word1 = raw[4] | (raw[5] << 8) | (raw[6] << 16) | (raw[7] << 24);
+     return (word1 >= 0x02000000u && word1 < 0x08000000u);
+diff --git a/port/port_save.c b/port/port_save.c
+index 0f91d60..a97a1af 100644
+--- a/port/port_save.c
++++ b/port/port_save.c
+@@ -58,6 +58,14 @@
+ #define EEPROM_BLOCK 8                             /* 8 bytes per block */
+ #define EEPROM_BLOCKS (EEPROM_SIZE / EEPROM_BLOCK) /* 1024 */
+ #define DEFAULT_SAVE_FILENAME "tmc.sav"
++#ifdef TMC_PS2
++/* PS2 save paths look like "mc0:/TMC/tmc.sav" (not a bare profile name), and the PS2 libc errno is not
++ * reliable enough to tell "missing file" from "I/O error". */
++#define PORT_SAVE_ANY_PATH 1
++extern void Port_PS2_SetSaveWarning(int on);
++#else
++#define PORT_SAVE_ANY_PATH 0
++#endif
+ #define SAVE_FILENAME_MAX 64
+ 
+ static u8 sEeprom[EEPROM_SIZE];
+@@ -375,6 +383,23 @@ static int WriteEepromDiskOrder(FILE* f) {
+  * the next load treated as a blank save, silently wiping progress).
+  * Returns 1 on success. */
+ static int WriteEepromAtomic(const char* path) {
++#ifdef TMC_PS2
++    { /* mc0:/mass:/host: have no dependable rename()/fsync(): write in place.
++       * If the device refuses (no card, read-only host:/cdrom0:), keep the save in RAM so the game can go on,
++       * and light the on-screen warning marker instead of blocking at "Unable to save file." */
++        FILE* pf = fopen(path, "wb");
++        int pok = 0;
++        if (pf) {
++            pok = WriteEepromDiskOrder(pf);
++            if (fclose(pf) != 0)
++                pok = 0;
++        }
++        Port_PS2_SetSaveWarning(!pok);
++        if (!pok)
++            fprintf(stderr, "[SAVE] PS2: cannot write %s; keeping the save in RAM only (not persistent).\n", path);
++        return 1;
++    }
++#endif
+     char tmp[SAVE_FILENAME_MAX + 8];
+     if ((size_t)snprintf(tmp, sizeof(tmp), "%s.tmp", path) >= sizeof(tmp))
+         return 0;
+@@ -461,7 +486,7 @@ static void LoadEepromFile(void) {
+     if (!probe) {
+         const int openError = errno;
+         memset(sEeprom, 0xFF, EEPROM_SIZE); /* blank EEPROM = 0xFF */
+-        if (openError == ENOENT) {
++        if (openError == ENOENT || PORT_SAVE_ANY_PATH) {
+             fprintf(stderr, "[SAVE] No save file at %s, starting fresh.\n", sActivePath);
+         } else {
+             sEepromWriteBlocked = 1;
+@@ -641,7 +666,7 @@ u16 EEPROMCompare(u16 block, const u16* src) {
+ int Port_Save_SetActivePath(const char* path) {
+     if (path == NULL || path[0] == '\0') {
+         path = DEFAULT_SAVE_FILENAME;
+-    } else if (!IsManagedProfilePath(path)) {
++    } else if (!PORT_SAVE_ANY_PATH && !IsManagedProfilePath(path)) {
+         /* The active-profile name comes from config.json (user-editable);
+          * refuse anything outside the tmc.sav / tmc_<name>.sav lane so a
+          * crafted value can't redirect saves elsewhere on disk. */
+diff --git a/port/ppu/src/mode1.c b/port/ppu/src/mode1.c
+index f1022b7..435f3d8 100644
+--- a/port/ppu/src/mode1.c
++++ b/port/ppu/src/mode1.c
+@@ -358,6 +358,22 @@ VPPU_TLS const uint8_t* virtuappu_mode1_io_thread_override = NULL;
+  * each OpenMP render thread, which processes a whole scanline at a time, has
+  * its own copy; render_obj_line clears it at the top of every line. */
+ VPPU_TLS uint8_t virtuappu_mode1_obj_semitrans[MODE1_GBA_WIDTH];
++/* Set when any semi-transparent OBJ pixel was written on the current scanline (lets the fast compositor opt out). */
++static VPPU_TLS int mode1_obj_semitrans_any;
++/* Columns [xmin, xmax] that the current scanline's OBJ pass may have written (conservative sprite bounding boxes). */
++static VPPU_TLS int mode1_obj_xmin;
++static VPPU_TLS int mode1_obj_xmax;
++/* Per-frame compact list of the OAM entries the OBJ pass can ever draw (not hidden, shape < 3), highest index
++ * first (the original iteration order) with their precomputed [y0, y1) rows. Only valid when nothing can rewrite
++ * the OAM between scanlines (no pre-line callback / HDMA). */
++static VPPU_TLS int mode1_obj_cand_valid;
++static VPPU_TLS int mode1_obj_cand_n;
++static VPPU_TLS uint8_t mode1_obj_cand_idx[MODE1_GBA_OAM_COUNT];
++static VPPU_TLS int16_t mode1_obj_cand_y0[MODE1_GBA_OAM_COUNT];
++static VPPU_TLS int16_t mode1_obj_cand_y1[MODE1_GBA_OAM_COUNT];
++/* Per-frame blank tilemap row table (built by mode1_build_blank_rows, see below). */
++static VPPU_TLS int mode1_row_blank_valid;
++static VPPU_TLS uint64_t mode1_row_blank_bits[MODE1_GBA_BG_COUNT];
+ 
+ /* Per-scanline OBJ-window mask (attr0 mode 2). A mode-2 OBJ is INVISIBLE on
+  * GBA — it doesn't draw colour; its opaque pixels just carve the OBJ window,
+@@ -490,6 +506,105 @@ void virtuappu_mode1_render_text_bg_line(int bg_index, int line, uint32_t* line_
+     uint32_t bg_row_base = 0u;
+     size_t bg_pal_bank = 0u;
+ 
++    /* Tile-wise fast path (console perf): in the plain case (no mosaic, no widescreen remap, <= 240 columns) the
++     * per-pixel dispatch below is pure overhead. Decode each tilemap entry and each tile row ONCE and expand its
++     * pixels. Byte-identical to the per-pixel macro (checked by the differential fuzz test against the original). */
++    if (mosaic_h == 1 && !ws_shadow_active && !ws_msg_line && !ws_hud_right_anchor &&
++        render_max_x <= MODE1_GBA_BG_CLIP_X) {
++        const uint32_t xmask = (uint32_t)(map_width_tiles * 8 - 1);
++        const uint32_t* const lut = mode1_bg_abgr_lut;
++        if (mode1_row_blank_valid && ((mode1_row_blank_bits[bg_index] >> (unsigned)tile_row) & 1u) != 0u) {
++            return; /* every entry of this tile row is 0 and tile 0 is blank: nothing to draw */
++        }
++        const uint8_t* const vram = mode1_memory.vram;
++        x = 0;
++        while (x < render_max_x) {
++            const uint32_t src_x = ((uint32_t)x + (uint32_t)scroll_x) & xmask;
++            const int tile_col = (int)(src_x >> 3u);
++            const int pixel_x = (int)(src_x & 7u);
++            const int sbi = (tile_col >> 5) + screen_block_y * blocks_per_row;
++            const uint32_t map_addr =
++                screen_base + (uint32_t)sbi * 0x800u + (uint32_t)(local_row * 32 + (tile_col & 31)) * 2u;
++            Mode1TilemapEntry e;
++            int n = 8 - pixel_x;
++            int k;
++            const bool hflip_t = false;
++            (void)hflip_t;
++            e.raw = (uint16_t)vram[map_addr] | ((uint16_t)vram[map_addr + 1u] << 8u);
++            {
++                const bool hflip = mode1_tile_hflip(e);
++                const int tpy = mode1_tile_vflip(e) ? (7 - pixel_y) : pixel_y;
++                if (n > render_max_x - x) {
++                    n = render_max_x - x;
++                }
++                if (bpp8) {
++                    const uint32_t row_base = char_base + (uint32_t)mode1_tile_index(e) * 64u + (uint32_t)tpy * 8u;
++                    for (k = 0; k < n; ++k) {
++                        const int tpx = hflip ? (7 - (pixel_x + k)) : (pixel_x + k);
++                        const uint32_t addr = row_base + (uint32_t)tpx;
++                        const uint8_t ci = (addr < MODE1_VRAM_SIZE) ? vram[addr] : 0u;
++                        if (ci != 0u) {
++                            line_buffer[x + k] = lut[ci];
++                            if (priority_buffer != NULL) {
++                                priority_buffer[x + k] = priority;
++                            }
++                        }
++                    }
++                } else {
++                    const uint32_t row_base = char_base + (uint32_t)mode1_tile_index(e) * 32u + (uint32_t)tpy * 4u;
++                    const size_t pal_bank = (size_t)mode1_tile_palette(e) * 16u;
++                    uint32_t packed;
++                    if (row_base + 3u < MODE1_VRAM_SIZE) {
++                        packed = (uint32_t)vram[row_base] | ((uint32_t)vram[row_base + 1u] << 8u) |
++                                 ((uint32_t)vram[row_base + 2u] << 16u) | ((uint32_t)vram[row_base + 3u] << 24u);
++                    } else {
++                        uint32_t b;
++                        packed = 0u;
++                        for (b = 0u; b < 4u; ++b) {
++                            if (row_base + b < MODE1_VRAM_SIZE) {
++                                packed |= (uint32_t)vram[row_base + b] << (8u * b);
++                            }
++                        }
++                    }
++                    if (packed != 0u) {
++                        if (n == 8 && priority_buffer == NULL) {
++                            /* full tile row, nothing to track: fully unrolled, constant shifts */
++                            uint32_t* const dst = line_buffer + x;
++                            const uint32_t* const pl = lut + pal_bank;
++                            uint32_t ci;
++#define MODE1_PX(_d, _sh)             \
++    ci = (packed >> (_sh)) & 15u;     \
++    if (ci != 0u) {                   \
++        dst[(_d)] = pl[ci];           \
++    }
++                            if (!hflip) {
++                                MODE1_PX(0, 0) MODE1_PX(1, 4) MODE1_PX(2, 8) MODE1_PX(3, 12)
++                                MODE1_PX(4, 16) MODE1_PX(5, 20) MODE1_PX(6, 24) MODE1_PX(7, 28)
++                            } else {
++                                MODE1_PX(0, 28) MODE1_PX(1, 24) MODE1_PX(2, 20) MODE1_PX(3, 16)
++                                MODE1_PX(4, 12) MODE1_PX(5, 8) MODE1_PX(6, 4) MODE1_PX(7, 0)
++                            }
++#undef MODE1_PX
++                        } else {
++                            for (k = 0; k < n; ++k) {
++                                const int tpx = hflip ? (7 - (pixel_x + k)) : (pixel_x + k);
++                                const uint32_t ci = (packed >> (4u * (uint32_t)tpx)) & 15u;
++                                if (ci != 0u) {
++                                    line_buffer[x + k] = lut[pal_bank + ci];
++                                    if (priority_buffer != NULL) {
++                                        priority_buffer[x + k] = priority;
++                                    }
++                                }
++                            }
++                        }
++                    }
++                }
++                x += n;
++            }
++        }
++        return;
++    }
++
+     /* The per-pixel body is identical for the fast (native / no-remap) and the
+      * widescreen-remap paths; keep it in one macro so the two loops can never
+      * drift. `_sx` is the tilemap SAMPLE column; the loop var `x` is always the
+@@ -596,8 +711,15 @@ void virtuappu_mode1_render_obj_line(int line, bool obj_1d, uint32_t* line_buffe
+ 
+     memset(virtuappu_mode1_obj_semitrans, 0, (size_t)mode1_frame_width);
+     memset(virtuappu_mode1_obj_window, 0, (size_t)mode1_frame_width);
+-
+-    for (i = MODE1_GBA_OAM_COUNT - 1; i >= 0; --i) {
++    mode1_obj_semitrans_any = 0;
++    mode1_obj_xmin = 0x7FFFFFFF;
++    mode1_obj_xmax = -1;
++
++    {
++    const bool use_cand = mode1_obj_cand_valid != 0;
++    const int n_iter = use_cand ? mode1_obj_cand_n : MODE1_GBA_OAM_COUNT;
++    int iter;
++    for (iter = 0; iter < n_iter; ++iter) {
+         Mode1OAMAttr attr;
+         uint8_t shape;
+         uint8_t size;
+@@ -628,6 +750,14 @@ void virtuappu_mode1_render_obj_line(int line, bool obj_1d, uint32_t* line_buffe
+         bool mosaic_x_on;
+         int eff_line;
+ 
++        if (use_cand) {
++            if (line < mode1_obj_cand_y0[iter] || line >= mode1_obj_cand_y1[iter]) {
++                continue;
++            }
++            i = mode1_obj_cand_idx[iter];
++        } else {
++            i = MODE1_GBA_OAM_COUNT - 1 - iter;
++        }
+         attr.attr0 = mode1_memory.oam_mem[i * 4];
+         attr.attr1 = mode1_memory.oam_mem[i * 4 + 1];
+         attr.attr2 = mode1_memory.oam_mem[i * 4 + 2];
+@@ -682,6 +812,12 @@ void virtuappu_mode1_render_obj_line(int line, bool obj_1d, uint32_t* line_buffe
+         if (obj_x + sx_end > viewport_width) {
+             sx_end = viewport_width - obj_x;
+         }
++        if (obj_x + sx_start < mode1_obj_xmin) {
++            mode1_obj_xmin = obj_x + sx_start;
++        }
++        if (obj_x + sx_end - 1 > mode1_obj_xmax) {
++            mode1_obj_xmax = obj_x + sx_end - 1;
++        }
+ 
+         bpp8 = mode1_oam_bpp8(attr);
+         priority = mode1_oam_priority(attr);
+@@ -818,8 +954,12 @@ void virtuappu_mode1_render_obj_line(int line, bool obj_1d, uint32_t* line_buffe
+             line_buffer[screen_x] = mode1_obj_abgr_lut[pal_idx];
+             priority_buffer[screen_x] = priority;
+             virtuappu_mode1_obj_semitrans[screen_x] = (mode1_oam_mode(attr) == 1u) ? 1u : 0u;
++            if (mode1_oam_mode(attr) == 1u) {
++                mode1_obj_semitrans_any = 1;
++            }
+         }
+     }
++    }
+ }
+ 
+ void virtuappu_mode1_composite_line(int line, uint32_t bg_layers[MODE1_GBA_BG_COUNT][MODE1_GBA_WIDTH],
+@@ -1415,6 +1555,308 @@ int virtuappu_mode1_prepare_frame(const PPUMemory* ppu, uint8_t* io_per_line, ui
+     return (dispcnt & MODE1_DISP_FORCED_BLANK) != 0u;
+ }
+ 
++/* Build the per-frame OBJ candidate list (see mode1_obj_cand_*). Same y/hidden/shape tests as the OBJ pass. */
++static void mode1_obj_prefilter(void) {
++    int i;
++    mode1_obj_cand_n = 0;
++    mode1_obj_cand_valid = (virtuappu_mode1_pre_line_callback == NULL);
++    if (!mode1_obj_cand_valid) {
++        return;
++    }
++    for (i = MODE1_GBA_OAM_COUNT - 1; i >= 0; --i) {
++        Mode1OAMAttr attr;
++        uint8_t shape;
++        int bounds_height;
++        int obj_y;
++        attr.attr0 = mode1_memory.oam_mem[i * 4];
++        attr.attr1 = mode1_memory.oam_mem[i * 4 + 1];
++        attr.attr2 = mode1_memory.oam_mem[i * 4 + 2];
++        if (mode1_oam_hidden(attr)) {
++            continue;
++        }
++        shape = mode1_oam_shape(attr);
++        if (shape >= 3) {
++            continue;
++        }
++        bounds_height = mode1_obj_heights[shape][mode1_oam_size(attr)];
++        if (mode1_oam_affine(attr) && mode1_oam_double_size(attr)) {
++            bounds_height *= 2;
++        }
++        obj_y = mode1_oam_y(attr);
++        if (obj_y >= MODE1_GBA_HEIGHT) {
++            obj_y -= 256;
++        }
++        mode1_obj_cand_idx[mode1_obj_cand_n] = (uint8_t)i;
++        mode1_obj_cand_y0[mode1_obj_cand_n] = (int16_t)obj_y;
++        mode1_obj_cand_y1[mode1_obj_cand_n] = (int16_t)(obj_y + bounds_height);
++        mode1_obj_cand_n++;
++    }
++}
++
++static inline void mode1_fill32(uint32_t* d, uint32_t v, int n) {
++    int i = 0;
++    if (((uintptr_t)d & 7u) == 0u) {
++        const uint64_t vv = ((uint64_t)v << 32) | (uint64_t)v;
++        uint64_t* const d64 = (uint64_t*)d;
++        const int n2 = n >> 1;
++        for (i = 0; i < n2; ++i) {
++            d64[i] = vv;
++        }
++        i = n2 << 1;
++    }
++    for (; i < n; ++i) {
++        d[i] = v;
++    }
++}
++
++/* Fully blank tilemap rows (bit r set = every entry of tile row r is 0x0000 and tile 0 is blank, so the whole row
++ * is transparent whatever the scroll). Only valid when nothing can change the BG registers / VRAM between scanlines
++ * (no pre-line callback). Lets the BG renderer skip HUD / empty layers. */
++static inline bool mode1_block_zero(const uint8_t* vram, uint32_t addr, uint32_t len) {
++    uint32_t i;
++    if (addr + len > MODE1_VRAM_SIZE) {
++        return false;
++    }
++    if ((((uintptr_t)vram + addr) & 3u) == 0u && (len & 3u) == 0u) {
++        const uint32_t* const p = (const uint32_t*)(vram + addr);
++        uint32_t acc = 0u;
++        for (i = 0u; i < len / 4u; ++i) {
++            acc |= p[i];
++        }
++        return acc == 0u;
++    }
++    for (i = 0u; i < len; ++i) {
++        if (vram[addr + i] != 0u) {
++            return false;
++        }
++    }
++    return true;
++}
++
++static void mode1_build_blank_rows(void) {
++    int b;
++    mode1_row_blank_valid = (virtuappu_mode1_pre_line_callback == NULL);
++    if (!mode1_row_blank_valid) {
++        return;
++    }
++    for (b = 0; b < MODE1_GBA_BG_COUNT; ++b) {
++        const uint16_t bgcnt = virtuappu_mode1_io_read16((uint16_t)(MODE1_IO_BG0CNT + b * 2));
++        const uint32_t char_base = (uint32_t)((bgcnt >> 2u) & 3u) * 0x4000u;
++        const bool bpp8 = ((bgcnt >> 7u) & 1u) != 0u;
++        const uint32_t screen_base = (uint32_t)((bgcnt >> 8u) & 0x1Fu) * 0x800u;
++        const unsigned size = (unsigned)((bgcnt >> 14u) & 3u);
++        const int w_tiles = (size & 1u) ? 64 : 32;
++        const int h_tiles = (size & 2u) ? 64 : 32;
++        const int blocks_per_row = w_tiles / 32;
++        uint64_t bits = 0u;
++        int r;
++        mode1_row_blank_bits[b] = 0u;
++        if (!mode1_block_zero(mode1_memory.vram, char_base, bpp8 ? 64u : 32u)) {
++            continue; /* tile 0 draws something: an all-zero entry is not transparent */
++        }
++        for (r = 0; r < h_tiles; ++r) {
++            int sbx;
++            bool blank = true;
++            for (sbx = 0; sbx < blocks_per_row && blank; ++sbx) {
++                const uint32_t addr = screen_base + (uint32_t)(sbx + (r >> 5) * blocks_per_row) * 0x800u +
++                                      (uint32_t)(r & 31) * 64u;
++                blank = mode1_block_zero(mode1_memory.vram, addr, 64u);
++            }
++            if (blank) {
++                bits |= (uint64_t)1u << (unsigned)r;
++            }
++        }
++        mode1_row_blank_bits[b] = bits;
++    }
++}
++
++/* Fast per-scanline compositor for the common case: no windows, no colour effect, no semi-transparent OBJ.
++ * Painter's algorithm back-to-front (BG priority 3..0, each followed by the OBJ pixels of that priority; ties:
++ * OBJ over BG, lower BG index over higher) with the text BGs drawn straight into the frame-buffer row.
++ * Byte-identical to virtuappu_mode1_composite_line's front-to-back priority walk in this case. */
++static void mode1_fast_line(int line, uint16_t line_dispcnt, bool affine, int frame_width, int32_t aff_x, int32_t aff_y,
++                            const uint32_t* obj_layer, const uint8_t* obj_priority, bool obj_on) {
++    uint32_t* const out_row = &virtuappu_frame_buffer[(size_t)line * (size_t)mode1_frame_pitch];
++    const uint32_t backdrop = mode1_bg_abgr_lut[0];
++    uint8_t bg_pri[MODE1_GBA_BG_COUNT];
++    uint16_t obj_list[5][MODE1_GBA_WIDTH];
++    unsigned obj_cnt[5] = { 0u, 0u, 0u, 0u, 0u };
++    int x, p, b;
++    unsigned i;
++
++    for (b = 0; b < MODE1_GBA_BG_COUNT; ++b) {
++        bg_pri[b] = (uint8_t)(virtuappu_mode1_io_read16((uint16_t)(MODE1_IO_BG0CNT + b * 2)) & 3u);
++    }
++    mode1_fill32(out_row, backdrop, frame_width);
++    if (obj_on && mode1_obj_xmax >= 0) {
++        const int ox0 = mode1_obj_xmin < 0 ? 0 : mode1_obj_xmin;
++        const int ox1 = mode1_obj_xmax >= frame_width ? frame_width - 1 : mode1_obj_xmax;
++        for (x = ox0; x <= ox1; ++x) {
++            if (obj_layer[x] != 0u) {
++                unsigned pr = obj_priority[x];
++                if (pr > 3u) {
++                    pr = 4u;
++                }
++                obj_list[pr][obj_cnt[pr]++] = (uint16_t)x;
++            }
++        }
++    }
++    for (i = 0; i < obj_cnt[4]; ++i) { /* priority > 3: behind every BG */
++        out_row[obj_list[4][i]] = obj_layer[obj_list[4][i]];
++    }
++    for (p = 3; p >= 0; --p) {
++        for (b = MODE1_GBA_BG_COUNT - 1; b >= 0; --b) {
++            if (bg_pri[b] != (uint8_t)p || (line_dispcnt & (MODE1_DISP_BG0_ON << b)) == 0u) {
++                continue;
++            }
++            if (affine && b == 3) {
++                continue; /* mode 2 has no BG3 tile render */
++            }
++            if (affine && b == 2) {
++                uint32_t tmp[MODE1_GBA_WIDTH];
++                memset(tmp, 0, (size_t)frame_width * sizeof(uint32_t));
++                mode1_render_affine_bg2_line(frame_width, aff_x, aff_y, tmp, NULL);
++                for (x = 0; x < frame_width; ++x) {
++                    if (tmp[x] != 0u) {
++                        out_row[x] = tmp[x];
++                    }
++                }
++            } else {
++                virtuappu_mode1_render_text_bg_line(b, line, out_row, NULL);
++            }
++        }
++        for (i = 0; i < obj_cnt[p]; ++i) {
++            out_row[obj_list[p][i]] = obj_layer[obj_list[p][i]];
++        }
++    }
++}
++
++/* Fast scanline compositor for lines WITHOUT windows but WITH a colour effect and/or semi-transparent OBJ pixels
++ * (alpha blends, BLDY fades). Same back-to-front painter as mode1_fast_line, but it tracks the two topmost opaque
++ * layers per pixel (what the original front-to-back walk finds), then applies the effect with the original maths. */
++static void mode1_fx_line(int line, uint16_t line_dispcnt, bool affine, int frame_width, int32_t aff_x, int32_t aff_y,
++                          const uint32_t* obj_layer, const uint8_t* obj_priority, bool obj_on) {
++    uint32_t* const out_row = &virtuappu_frame_buffer[(size_t)line * (size_t)mode1_frame_pitch];
++    const uint32_t backdrop = mode1_bg_abgr_lut[0];
++    const uint16_t bldcnt = virtuappu_mode1_io_read16(MODE1_IO_BLDCNT);
++    const uint16_t bldalpha = virtuappu_mode1_io_read16(MODE1_IO_BLDALPHA);
++    const uint16_t bldy = virtuappu_mode1_io_read16(MODE1_IO_BLDY);
++    const Mode1BlendEffect effect = (Mode1BlendEffect)((bldcnt >> 6u) & 3u);
++    int eva = bldalpha & 0x1Fu;
++    int evb = (bldalpha >> 8u) & 0x1Fu;
++    int evy = bldy & 0x1Fu;
++    uint32_t top_c[MODE1_GBA_WIDTH];
++    uint32_t bot_c[MODE1_GBA_WIDTH];
++    uint8_t top_l[MODE1_GBA_WIDTH];
++    uint8_t bot_l[MODE1_GBA_WIDTH];
++    uint32_t tmp[MODE1_GBA_WIDTH];
++    uint8_t bg_pri[MODE1_GBA_BG_COUNT];
++    uint16_t obj_list[5][MODE1_GBA_WIDTH];
++    unsigned obj_cnt[5] = { 0u, 0u, 0u, 0u, 0u };
++    int x, p, b;
++    unsigned i;
++
++    if (eva > 16) {
++        eva = 16;
++    }
++    if (evb > 16) {
++        evb = 16;
++    }
++    if (evy > 16) {
++        evy = 16;
++    }
++    for (b = 0; b < MODE1_GBA_BG_COUNT; ++b) {
++        bg_pri[b] = (uint8_t)(virtuappu_mode1_io_read16((uint16_t)(MODE1_IO_BG0CNT + b * 2)) & 3u);
++    }
++    mode1_fill32(top_c, backdrop, frame_width);
++    mode1_fill32(bot_c, backdrop, frame_width);
++    memset(top_l, 5, (size_t)frame_width);
++    memset(bot_l, 5, (size_t)frame_width);
++    if (obj_on && mode1_obj_xmax >= 0) {
++        const int ox0 = mode1_obj_xmin < 0 ? 0 : mode1_obj_xmin;
++        const int ox1 = mode1_obj_xmax >= frame_width ? frame_width - 1 : mode1_obj_xmax;
++        for (x = ox0; x <= ox1; ++x) {
++            if (obj_layer[x] != 0u) {
++                unsigned pr = obj_priority[x];
++                if (pr > 3u) {
++                    pr = 4u;
++                }
++                obj_list[pr][obj_cnt[pr]++] = (uint16_t)x;
++            }
++        }
++    }
++#define MODE1_FX_PAINT(_x, _c, _l) \
++    do {                           \
++        bot_c[(_x)] = top_c[(_x)]; \
++        bot_l[(_x)] = top_l[(_x)]; \
++        top_c[(_x)] = (_c);        \
++        top_l[(_x)] = (uint8_t)(_l); \
++    } while (0)
++    for (i = 0; i < obj_cnt[4]; ++i) {
++        MODE1_FX_PAINT(obj_list[4][i], obj_layer[obj_list[4][i]], 4);
++    }
++    for (p = 3; p >= 0; --p) {
++        for (b = MODE1_GBA_BG_COUNT - 1; b >= 0; --b) {
++            if (bg_pri[b] != (uint8_t)p || (line_dispcnt & (MODE1_DISP_BG0_ON << b)) == 0u) {
++                continue;
++            }
++            if (affine && b == 3) {
++                continue; /* mode 2 has no BG3 tile render */
++            }
++            memset(tmp, 0, (size_t)frame_width * sizeof(uint32_t));
++            if (affine && b == 2) {
++                mode1_render_affine_bg2_line(frame_width, aff_x, aff_y, tmp, NULL);
++            } else {
++                virtuappu_mode1_render_text_bg_line(b, line, tmp, NULL);
++            }
++            for (x = 0; x < frame_width; ++x) {
++                if (tmp[x] != 0u) {
++                    MODE1_FX_PAINT(x, tmp[x], b);
++                }
++            }
++        }
++        for (i = 0; i < obj_cnt[p]; ++i) {
++            MODE1_FX_PAINT(obj_list[p][i], obj_layer[obj_list[p][i]], 4);
++        }
++    }
++#undef MODE1_FX_PAINT
++    for (x = 0; x < frame_width; ++x) {
++        uint32_t top_color = top_c[x];
++        const int top_layer = top_l[x];
++        const int bottom_layer = bot_l[x];
++        if (top_layer == 4 && virtuappu_mode1_obj_semitrans[x]) {
++            if (mode1_is_second_target(bldcnt, bottom_layer)) {
++                top_color = mode1_alpha_blend(top_color, bot_c[x], eva, evb);
++            } else if (effect == MODE1_BLEND_BRIGHTEN) {
++                top_color = mode1_brighten(top_color, evy);
++            } else if (effect == MODE1_BLEND_DARKEN) {
++                top_color = mode1_darken(top_color, evy);
++            }
++        } else {
++            switch (effect) {
++                case MODE1_BLEND_ALPHA:
++                    if (mode1_is_first_target(bldcnt, top_layer) && mode1_is_second_target(bldcnt, bottom_layer)) {
++                        top_color = mode1_alpha_blend(top_color, bot_c[x], eva, evb);
++                    }
++                    break;
++                case MODE1_BLEND_BRIGHTEN:
++                    if (mode1_is_first_target(bldcnt, top_layer)) {
++                        top_color = mode1_brighten(top_color, evy);
++                    }
++                    break;
++                case MODE1_BLEND_DARKEN:
++                    if (mode1_is_first_target(bldcnt, top_layer)) {
++                        top_color = mode1_darken(top_color, evy);
++                    }
++                    break;
++                default:
++                    break;
++            }
++        }
++        out_row[x] = top_color;
++    }
++}
++
+ void virtuappu_mode1_render_frame(const PPUMemory* ppu) {
+     uint16_t dispcnt;
+     int line;
+@@ -1436,6 +1878,9 @@ void virtuappu_mode1_render_frame(const PPUMemory* ppu) {
+         return;
+     }
+ 
++    mode1_obj_prefilter();
++    mode1_build_blank_rows();
++
+     /* PORT_PARALLEL_RENDER: scanlines are parallel-renderable but the HDMA
+      * pre-line callback (water-FX BG_VOFS scrolls, BLDY fades, etc.) must
+      * run sequentially because it mutates the live IO register file. So:
+@@ -1522,10 +1967,34 @@ void virtuappu_mode1_render_frame(const PPUMemory* ppu) {
+         memset(obj_layer, 0, (size_t)mode1_frame_width * sizeof(uint32_t));
+         memset(obj_priority, 0xFF, (size_t)mode1_frame_width);
+ 
+-        /* Clear + render only ENABLED BGs: composite reads bg_layers[b][x] only
+-         * where bg_enabled[b] (same line_dispcnt), so a disabled BG's buffer is
+-         * never touched — clearing all four every line was wasted bandwidth.
+-         * BG priority buffers stay NULL (composite resolves order from BGCNT). */
++        /* OBJ is independent of the BG layers, so render it first: that tells us whether this scanline can take
++         * the fast compositor (no window, no colour effect, no semi-transparent OBJ pixel). */
++        const bool obj_on = (line_dispcnt & MODE1_DISP_OBJ_ON) != 0u;
++        mode1_obj_semitrans_any = 0;
++        if (obj_on) {
++            virtuappu_mode1_render_obj_line(line, obj_1d, obj_layer, obj_priority);
++        } else {
++            /* render_obj_line clears the per-thread obj_window / obj_semitrans masks at line start; with OBJ off
++             * they would keep whatever this thread rendered last, and composite still reads them when OBJWIN is
++             * on. Hardware: no OBJ pass -> empty OBJ window. */
++            memset(virtuappu_mode1_obj_window, 0, (size_t)mode1_frame_width);
++            memset(virtuappu_mode1_obj_semitrans, 0, (size_t)mode1_frame_width);
++        }
++
++        if ((line_dispcnt & (MODE1_DISP_WIN0_ON | MODE1_DISP_WIN1_ON | MODE1_DISP_OBJWIN_ON)) == 0u) {
++            const int32_t fa_x = do_affine_bg2 ? aff_ref_x[line] : 0;
++            const int32_t fa_y = do_affine_bg2 ? aff_ref_y[line] : 0;
++            if (((virtuappu_mode1_io_read16(MODE1_IO_BLDCNT) >> 6u) & 3u) == 0u && !mode1_obj_semitrans_any) {
++                mode1_fast_line(line, line_dispcnt, affine, frame_width, fa_x, fa_y, obj_layer, obj_priority, obj_on);
++            } else {
++                mode1_fx_line(line, line_dispcnt, affine, frame_width, fa_x, fa_y, obj_layer, obj_priority, obj_on);
++            }
++            virtuappu_mode1_io_thread_override = prev_override;
++            continue;
++        }
++
++        /* General path (windows / colour effects / semi-transparent OBJ): clear + render only ENABLED BGs, then
++         * composite. BG priority buffers stay NULL (composite resolves order from BGCNT). */
+         if ((line_dispcnt & MODE1_DISP_BG0_ON) != 0u) {
+             memset(bg_layers[0], 0, (size_t)mode1_frame_width * sizeof(uint32_t));
+             virtuappu_mode1_render_text_bg_line(0, line, bg_layers[0], NULL);
+@@ -1543,25 +2012,13 @@ void virtuappu_mode1_render_frame(const PPUMemory* ppu) {
+             }
+         }
+         if ((line_dispcnt & MODE1_DISP_BG3_ON) != 0u) {
+-            /* Mode 2 (affine) has no BG3 tile render, but if DISPCNT enables it
+-             * the composite still reads bg_layers[3]; keep it cleared to 0 so it
+-             * contributes nothing — exactly as the old unconditional memset did. */
++            /* Mode 2 (affine) has no BG3 tile render, but if DISPCNT enables it the composite still reads
++             * bg_layers[3]; keep it cleared to 0 so it contributes nothing. */
+             memset(bg_layers[3], 0, (size_t)mode1_frame_width * sizeof(uint32_t));
+             if (!affine) {
+                 virtuappu_mode1_render_text_bg_line(3, line, bg_layers[3], NULL);
+             }
+         }
+-        if ((line_dispcnt & MODE1_DISP_OBJ_ON) != 0u) {
+-            virtuappu_mode1_render_obj_line(line, obj_1d, obj_layer, obj_priority);
+-        } else {
+-            /* render_obj_line clears the per-thread obj_window / obj_semitrans
+-             * masks at line start; when DISPCNT.12 (OBJ) is off they'd retain
+-             * whatever scanline this WORKER THREAD rendered last — composite
+-             * still reads them when OBJWIN (DISPCNT.15) is on, consuming a
+-             * stale mask. Hardware: no OBJ rendering pass -> empty OBJ window. */
+-            memset(virtuappu_mode1_obj_window, 0, (size_t)mode1_frame_width);
+-            memset(virtuappu_mode1_obj_semitrans, 0, (size_t)mode1_frame_width);
+-        }
+ 
+         virtuappu_mode1_composite_line(line, bg_layers, NULL, obj_layer, obj_priority, line_dispcnt);
+ 
+diff --git a/port/ppu/src/virtuappu.c b/port/ppu/src/virtuappu.c
+index 86c12c5..452a8fc 100644
+--- a/port/ppu/src/virtuappu.c
++++ b/port/ppu/src/virtuappu.c
+@@ -15,7 +15,7 @@
+ 
+ #include "modes_impl.h"
+ 
+-uint32_t virtuappu_frame_buffer[VIRTUAPPU_FRAME_BUFFER_SIZE];
++uint32_t virtuappu_frame_buffer[VIRTUAPPU_FRAME_BUFFER_SIZE] __attribute__((aligned(64)));
+ uint8_t virtuappu_vram[VIRTUAPPU_VRAM_SIZE];
+ PPUMemory virtuappu_registers;
+ 
+diff --git a/src/collision.c b/src/collision.c
+index 7b181b8..ff02463 100644
+--- a/src/collision.c
++++ b/src/collision.c
+@@ -201,7 +201,11 @@ bool32 IsColliding(Entity* this, Entity* that) {
+         {
+             uintptr_t pa = (uintptr_t)bb_this;
+             uintptr_t pb = (uintptr_t)bb_that;
+-#if defined(_WIN32)
++#if defined(TMC_PS2)
++            /* 32-bit console: the 64-bit windows below would reject every pointer. */
++            int pa_bad = pa < PORT_HOSTPTR_LO || pa >= PORT_HOSTPTR_HI;
++            int pb_bad = pb < PORT_HOSTPTR_LO || pb >= PORT_HOSTPTR_HI;
++#elif defined(_WIN32)
+             /* Windows / Wine: user-mode pointers are in the low ~128 TB
+              * (heap typically 0x000001XX_XXXXXXXX, exe/DLL 0x00007FFE_...).
+              * The Linux check below would reject *every* valid Windows
+diff --git a/src/common.c b/src/common.c
+index 92fcd40..583dd6d 100644
+--- a/src/common.c
++++ b/src/common.c
+@@ -71,7 +71,7 @@ typedef struct {
+     u32 unk8;
+ } GfxItem;
+ 
+-#ifdef TMC_N64
++#if defined(TMC_N64) && !defined(TMC_NATIVE_LE)
+ /* GBA ROM structs are little-endian; on the big-endian N64 a native multi-byte
+  * read byte-swaps them. Convert ROM-sourced u16/u32 struct fields to host order.
+  * (u8 fields are byte reads and need no conversion.) */
+@@ -457,7 +457,7 @@ void LoadPalettes(const u8* src, s32 destPaletteNum, s32 numPalettes) {
+     gUsedPalettes |= usedPalettesMask;
+     dest = &gPaletteBuffer[destPaletteNum * 16];
+     DmaCopy32(3, src, dest, size);
+-#ifdef TMC_N64
++#if defined(TMC_N64) && !defined(TMC_NATIVE_LE)
+     /* DmaCopy32 byte-preserves the GBA little-endian colors; a native u16 read
+      * on the big-endian N64 would byte-swap each BGR555 color. Swap in place so
+      * the engine and ViruaPPU see correct colors. */
+diff --git a/src/fade.c b/src/fade.c
+index 0d1a47d..a196d00 100644
+--- a/src/fade.c
++++ b/src/fade.c
+@@ -47,7 +47,7 @@ static const u32 sFadeTableOffsets[NUM_FADE_BRIGHTNESS][3] = {
+     { 0x1104, 0x1144, 0x1184 }, /* brightness 2 */
+ };
+ 
+-#ifdef TMC_N64
++#if defined(TMC_N64) && !defined(TMC_NATIVE_LE)
+ /* 16-bit cart reads (lhu) are broken on N64's strict PI bus; read the containing
+  * 32-bit-aligned word (lw is fine) and extract the halfword (big-endian: the
+  * lower address is the high half). Returns the same value the GBA's lhu would. */
+@@ -86,7 +86,7 @@ static void Port_MakeFadeBuff256(u8* src, u8* dest, u16 intensity, u8 color) {
+     if (!dstPtr)
+         return; // Safety check
+ 
+-#ifdef TMC_N64
++#if defined(TMC_N64) && !defined(TMC_NATIVE_LE)
+     /* The fade tables live in the cart; the tableR[r>>1] loads below are 16-bit
+      * cart reads (lhu) that return garbage on N64's strict PI bus -> wrong faded
+      * colors every frame (the ares "wrong colours" bug). Cache the 3 tables

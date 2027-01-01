@@ -1,0 +1,28 @@
+# Headless x86-32 validation of the PS2 core configuration (no PS2 needed).  Needs gcc-multilib.
+#   make -f Makefile.hostcheck && cd build/host32 && ln -s /path/to/rom.gba tmc.gba && TMC_FRAMES=3600 TMC_DUMP=900,3000 ./tmc_host32
+# SAN=1 adds -fsanitize=alignment (finds accesses that would fault on the EE).
+OBJDIR ?= build/host32
+SAN ?= 1
+CC := gcc -m32
+CXX := g++ -m32
+include port/ps2/sources.mk
+CFLAGS = -MMD -MP -O1 -g $(if $(filter 1,$(SAN)),-fsanitize=alignment) -DTMC_PS2_HOSTTEST \
+ -DPC_PORT -DNON_MATCHING -DUSE_HDMA -DUSA -DENGLISH -DREVISION=0 -DMODE1_GBA_WIDTH=240 \
+  -DTMC_PC_VERSION=\"ps2\" -DTMC_PORT_VERSION=\"ps2\" -DPORT_IGNORE_STATIC_ASSERTS \
+  -fno-strict-aliasing -fwrapv -fno-strict-overflow -funsigned-char -ffunction-sections -fdata-sections -std=gnu11 -w \
+  -include port/ps2/tmc_ps2_target.h \
+  -Iinclude -Ilibs -Iport -I. -Ibuild/USA -Iport/ppu/include -Iport/ps2
+CXXFLAGS = -MMD -MP -O1 -g -std=gnu++20 -DAGBPLAY_SKIP_IDLE_TRACKS -DAGBPLAY_EXTERNAL_MIXDOWN -DAGBPLAY_UNITY_GAIN_BYPASS -w -Ilibs/agbplay_core -Iport -Iport/ps2
+OBJS := $(patsubst %.c,$(OBJDIR)/%.o,$(CORE_SRCS) $(HOST_SRCS)) $(patsubst %.cpp,$(OBJDIR)/%.o,$(AUDIO_CXX_SRCS))
+all: $(OBJDIR)/tmc_host32
+$(OBJDIR)/tmc_host32: $(OBJS)
+	$(CXX) -o $@ $(OBJS) $(if $(filter 1,$(SAN)),-fsanitize=alignment) -Wl,--gc-sections -lm
+$(OBJDIR)/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+$(OBJDIR)/%.o: %.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+clean:
+	rm -rf $(OBJDIR)
+-include $(OBJS:.o=.d)

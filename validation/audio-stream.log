@@ -1,0 +1,17 @@
+[AUDIO] streaming: 24000 Hz stereo, 256 frames/block, prio 56, queue ~43-53 ms
+audio_stream_test normal: PASS
+[AUDIO] streaming: 48000 Hz stereo, 512 frames/block, prio 56, queue ~43-53 ms
+audio_stream_test fallback: PASS
+[AUDIO] format failed: injected test error
+audio_stream_test format-fail: PASS
+audio_stream_test create-fail: PASS
+audio_stream_test start-fail: PASS
+[AUDIO] failed to prime stream
+audio_stream_test prime-fail: PASS
+[AUDIO] streaming: 24000 Hz stereo, 256 frames/block, prio 56, queue ~43-53 ms
+audio_stream_test partial: PASS
+[AUDIO] streaming: 24000 Hz stereo, 256 frames/block, prio 56, queue ~43-53 ms
+audio_stream_test zero: PASS
+[AUDIO] streaming: 24000 Hz stereo, 256 frames/block, prio 56, queue ~43-53 ms
+[AUDIO] stream stopped after repeated RPC failures
+audio_stream_test stream-fail: PASS

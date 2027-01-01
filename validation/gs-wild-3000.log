@@ -1,0 +1,3 @@
+gsppu_fuzz: 3000 iterations, 1614 GS frames compared, 344 software-only gaps, 1042 ineligible, 142 upload checks, 0 failures, model anomalies 0
+  reasons seen: HDMA=0 AFFBG=211 WIN=603 FX=502 SEMI=221 OAFF=542 MOS=623 CLIP=0 WS=0 ODD8=431
+  GS work: 183205 primitives, 17165982 pixels, 1031577 quadwords (10.0 KB/frame)

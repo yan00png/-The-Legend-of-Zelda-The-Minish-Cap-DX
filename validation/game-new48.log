@@ -1,0 +1,39 @@
+ROM region detected: USA (BZME)
+Using offsets for USA (game code: BZME)
+[romdump] hdr[0..7]=2e 00 00 ea 24 ff ae 51  logo[4..11]=24 ff ae 51 69 9a a2 21 (expect 24 FF AE 51 69 9A A2 21)
+[romdump] gamecode[AC..AF]=42 5a 4d 45 (expect 42 5A 4D 45 'BZME')
+[romdump] gfxGroups@0x100AA8 [0..11]=00 00 00 00 90 fb 0f 08 a8 fb 0f 08
+gGfxGroups/gPaletteGroups resolved (133 gfx, 208 palette) from ROM.
+gPalette_549 loaded (832 bytes from gGlobalGfxAndPalettes + 0x44A0).
+gFrameObjLists loaded (200045 bytes from ROM 0x2F3D74).
+gExtraFrameOffsets loaded (4352 bytes from ROM 0x9FB770).
+gFixedTypeGfxData loaded (526 entries from ROM 0x132B30).
+gSpritePtrs loaded (329 entries from ROM 0x29B4).
+gSpriteAnimations_322 resolved (118 entries via SpritePtr[322]).
+gTranslations loaded (selectively by region from active ROM).
+gUnk_08109248 font tables loaded (9 entries from active ROM).
+gUnk_081092AC border tables loaded (10 entries from active ROM).
+gMapData mapped (13481244 bytes at ROM offset 0x324AE4).
+gAreaRoomHeaders loaded (0x90 entries from active ROM).
+Area data tables loaded (0x90 areas, 2-level pointers resolved).
+ROM symbols resolved (USA: gGlobalGfxAndPalettes, gFrameObjLists).
+Port_InitDataStubs: initialized 28 data stubs from ROM.
+
+[ROM] Summary: 0 pages (4 KB each, 0 KB total) extracted to rom_data/
+[SAVE] No save file at ./tmc.sav, starting fresh.
+[host] save warning marker off
+
+[WARN] palette group 2 not in assets/, falling back to group 1 (English-equivalent).  Re-run asset_extractor if you wanted the original language palettes.
+
+[WARN] palette group 4 not in assets/, falling back to group 3 (English-equivalent).  Re-run asset_extractor if you wanted the original language palettes.
+[FINALIZE] invalid=0 initialized=0
+[FINALIZE] Setting up new game: area=0x22, room=0x15
+[aux-cs] menuType=0 inner=0 overlayType=0 xferTimer=0 uiField3=1
+[aux-cs] menuType=1 inner=1 overlayType=1 xferTimer=120 uiField3=1
+[host] reached frame 3600, stopping
+[host-audio] frames=2880000 nonzero=5288172 peak=28099 rms=5261.6 clipped=0 dropped=0
+[host-audio] render per game frame (48000 Hz, host): avg 3.780 ms, max 35.476 ms
+[host] frames=3600 skipped=2441 chain=c8dd1cda5d5d58e3
+ROM: trying <workspace>/work/picori/build/host32/tmc.gba
+ROM loaded: 16777216 bytes
+SAVE: using ./tmc.sav

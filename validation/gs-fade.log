@@ -1,0 +1,8 @@
+== GS_BIAS=0.5
+gsppu_fuzz: 600 iterations, 490 GS frames compared, 110 software-only gaps, 0 ineligible, 47 upload checks, 0 failures, model anomalies 0
+  reasons seen: HDMA=0 AFFBG=0 WIN=0 FX=0 SEMI=0 OAFF=0 MOS=0 CLIP=0 WS=0 ODD8=0
+  GS work: 77414 primitives, 7448872 pixels, 487254 quadwords (15.5 KB/frame)
+== GS_BIAS=0.0
+gsppu_fuzz: 600 iterations, 490 GS frames compared, 110 software-only gaps, 0 ineligible, 47 upload checks, 0 failures, model anomalies 0
+  reasons seen: HDMA=0 AFFBG=0 WIN=0 FX=0 SEMI=0 OAFF=0 MOS=0 CLIP=0 WS=0 ODD8=0
+  GS work: 77414 primitives, 7448872 pixels, 487254 quadwords (15.5 KB/frame)
